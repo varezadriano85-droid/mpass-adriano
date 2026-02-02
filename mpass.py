@@ -1,283 +1,237 @@
 import streamlit as st
 import random
 import string
-from datetime import datetime
 import json
+import hashlib
 import os
+from datetime import datetime
 
-# Fichier pour sauvegarder l'historique
-FICHIER_HISTORIQUE = "historique_mots_de_passe.json"
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
 
+# ================= CONFIG =================
+HIST_FILE = "historique.json"
+PWD_FILE = "historique_pwd.hash"
+PWD_PAR_DEFAUT = "ChangeMoi123!"
+
+st.set_page_config(page_title="🔐 Générateur de mots de passe", layout="centered")
+
+# ================= SÉCURITÉ =================
+def hash_pwd(pwd):
+    return hashlib.sha256(pwd.encode()).hexdigest()
+
+def sauvegarder_hash(h):
+    with open(PWD_FILE, "w", encoding="utf-8") as f:
+        f.write(h)
+
+def verifier_pwd(pwd):
+    if not os.path.exists(PWD_FILE):
+        sauvegarder_hash(hash_pwd(PWD_PAR_DEFAUT))
+    with open(PWD_FILE, "r", encoding="utf-8") as f:
+        return hash_pwd(pwd) == f.read()
+
+# ================= HISTORIQUE =================
 def charger_historique():
-    """Charge l'historique depuis le fichier JSON"""
-    if os.path.exists(FICHIER_HISTORIQUE):
-        try:
-            with open(FICHIER_HISTORIQUE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return []
+    if os.path.exists(HIST_FILE):
+        with open(HIST_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
     return []
 
-def sauvegarder_historique(historique):
-    """Sauvegarde l'historique dans le fichier JSON"""
-    with open(FICHIER_HISTORIQUE, 'w', encoding='utf-8') as f:
-        json.dump(historique, f, ensure_ascii=False, indent=2)
+def sauvegarder_historique(h):
+    with open(HIST_FILE, "w", encoding="utf-8") as f:
+        json.dump(h, f, indent=2, ensure_ascii=False)
 
-def generer_mot_de_passe(longueur, majuscules, minuscules, chiffres, symboles):
+# ================= SCORE =================
+def score_mdp(mdp):
+    score = 0
+    if len(mdp) >= 8: score += 1
+    if len(mdp) >= 12: score += 1
+    if any(c.islower() for c in mdp): score += 1
+    if any(c.isupper() for c in mdp): score += 1
+    if any(c.isdigit() for c in mdp): score += 1
+    if any(not c.isalnum() for c in mdp): score += 1
+
+    if score <= 2:
+        return "Faible 🔴"
+    elif score <= 4:
+        return "Moyen 🟠"
+    else:
+        return "Fort 🟢"
+
+# ================= GÉNÉRATION =================
+def generer_mdp(longueur, maj, min, num, sym):
     charset = ""
-    mot_de_passe = ""
-    
-    maj = string.ascii_uppercase
-    min = string.ascii_lowercase
-    num = string.digits
-    sym = "!@#$%^&*()_+-=[]{}|;:,.<>?"
-    
-    if minuscules:
-        charset += min
-    if majuscules:
-        charset += maj
-    if chiffres:
-        charset += num
-    if symboles:
-        charset += sym
-    
+    mdp = []
+
+    if min:
+        charset += string.ascii_lowercase
+        mdp.append(random.choice(string.ascii_lowercase))
+    if maj:
+        charset += string.ascii_uppercase
+        mdp.append(random.choice(string.ascii_uppercase))
+    if num:
+        charset += string.digits
+        mdp.append(random.choice(string.digits))
+    if sym:
+        charset += "!@#$%&*"
+
     if not charset:
         return None
-    
-    if majuscules:
-        mot_de_passe += random.choice(maj)
-    if minuscules:
-        mot_de_passe += random.choice(min)
-    if chiffres:
-        mot_de_passe += random.choice(num)
-    if symboles:
-        mot_de_passe += random.choice(sym)
-    
-    while len(mot_de_passe) < longueur:
-        mot_de_passe += random.choice(charset)
-    
-    mot_de_passe_liste = list(mot_de_passe)
-    random.shuffle(mot_de_passe_liste)
-    
-    return ''.join(mot_de_passe_liste)
 
+    while len(mdp) < longueur:
+        mdp.append(random.choice(charset))
 
-def verifier_force(mdp):
-    if not mdp:
-        return "Aucun", 0, "gray"
-    
-    longueur = len(mdp)
-    force = 0
-    
-    if longueur >= 8:
-        force += 1
-    if longueur >= 12:
-        force += 1
-    if longueur >= 16:
-        force += 1
-    if longueur >= 20:
-        force += 1
-    
-    a_maj = any(c.isupper() for c in mdp)
-    a_min = any(c.islower() for c in mdp)
-    a_chiffre = any(c.isdigit() for c in mdp)
-    a_symbole = any(not c.isalnum() for c in mdp)
-    
-    if a_min:
-        force += 1
-    if a_maj:
-        force += 1
-    if a_chiffre:
-        force += 1
-    if a_symbole:
-        force += 1
-    
-    if force <= 2:
-        niveau = "Faible"
-        couleur = "red"
-    elif force <= 4:
-        niveau = "Moyen"
-        couleur = "orange"
-    elif force <= 6:
-        niveau = "Bon"
-        couleur = "yellow"
-    else:
-        niveau = "Tres fort"
-        couleur = "green"
-    
-    return niveau, force, couleur
+    random.shuffle(mdp)
+    return "".join(mdp)
 
+# ================= PDF =================
+def exporter_pdf(historique):
+    path = "historique_mots_de_passe.pdf"
+    doc = SimpleDocTemplate(path, pagesize=A4)
+    styles = getSampleStyleSheet()
+    elements = []
 
-# Initialiser l'historique dans session_state
-if 'historique' not in st.session_state:
+    elements.append(Paragraph("Historique des mots de passe", styles["Title"]))
+    elements.append(Spacer(1, 20))
+
+    data = [["Date", "Mot de passe", "Longueur", "Score"]]
+    for h in historique:
+        data.append([
+            h.get("date", "N/A"),
+            h.get("mot", "N/A"),
+            h.get("longueur", "N/A"),
+            h.get("score", "N/A")
+        ])
+
+    table = Table(data, colWidths=[110, 200, 70, 90])
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0,0), (-1,0), colors.grey),
+        ("TEXTCOLOR", (0,0), (-1,0), colors.whitesmoke),
+        ("GRID", (0,0), (-1,-1), 1, colors.black),
+        ("ALIGN", (2,1), (-1,-1), "CENTER")
+    ]))
+
+    elements.append(table)
+    doc.build(elements)
+    return path
+
+# ================= SESSION =================
+if "historique" not in st.session_state:
     st.session_state.historique = charger_historique()
 
-# Interface Streamlit
-st.set_page_config(page_title="Generateur de Mots de Passe", page_icon="🔐", layout="wide")
+if "unlock" not in st.session_state:
+    st.session_state.unlock = False
 
-st.title("🔐 Generateur de Mots de Passe Securises")
-st.markdown("---")
+# --- Migration ancien historique ---
+for h in st.session_state.historique:
+    if "score" not in h:
+        h["score"] = score_mdp(h["mot"])
+    if "longueur" not in h:
+        h["longueur"] = len(h["mot"])
 
-# Créer deux colonnes principales
-col_principale, col_historique = st.columns([2, 1])
+sauvegarder_historique(st.session_state.historique)
 
-# Colonne principale - Génération
-with col_principale:
-    # Sidebar pour les paramètres
-    with st.container():
-        st.header("⚙️ Parametres")
-        
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            nombre_mdp = st.number_input(
-                "Nombre de mots de passe",
-                min_value=1,
-                max_value=100,
-                value=1
-            )
-        
-        with col2:
-            longueur = st.slider(
-                "Longueur du mot de passe",
-                min_value=4,
-                max_value=32,
-                value=12
-            )
-        
-        st.subheader("Types de caracteres")
-        col3, col4, col5, col6 = st.columns(4)
-        
-        with col3:
-            majuscules = st.checkbox("Majuscules (A-Z)", value=True)
-        with col4:
-            minuscules = st.checkbox("Minuscules (a-z)", value=True)
-        with col5:
-            chiffres = st.checkbox("Chiffres (0-9)", value=True)
-        with col6:
-            symboles = st.checkbox("Symboles (!@#$%...)", value=True)
+# ================= UI =================
+st.title("🔐 Générateur de mots de passe sécurisés")
 
-    # Bouton de génération
-    if st.button("🎲 Generer", type="primary", use_container_width=True):
-        if not (majuscules or minuscules or chiffres or symboles):
-            st.error("❌ Vous devez selectionner au moins un type de caractere !")
+tab1, tab2 = st.tabs(["🔑 Générateur", "📜 Historique"])
+
+# ================= TAB 1 =================
+with tab1:
+    st.subheader("Génération")
+
+    nb = st.number_input(
+        "Nombre de mots de passe",
+        min_value=1,
+        max_value=100,
+        value=1
+    )
+
+    longueur = st.slider("Longueur", 8, 32, 12)
+
+    st.markdown("### Types de caractères")
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        maj = st.checkbox("Majuscules", True)
+    with col2:
+        min_ = st.checkbox("Minuscules", True)
+    with col3:
+        num = st.checkbox("Chiffres", True)
+    with col4:
+        sym = st.checkbox("Symboles", True)
+
+    if st.button("🎲 Générer"):
+        if not any([maj, min_, num, sym]):
+            st.error("Sélectionne au moins un type de caractère")
         else:
-            st.markdown("---")
-            st.subheader(f"📋 Resultats ({nombre_mdp} mot(s) de passe)")
-            
-            for i in range(nombre_mdp):
-                mdp = generer_mot_de_passe(longueur, majuscules, minuscules, chiffres, symboles)
-                niveau, score, couleur = verifier_force(mdp)
-                
-                # Ajouter à l'historique
+            for _ in range(nb):
+                mdp = generer_mdp(longueur, maj, min_, num, sym)
+                sc = score_mdp(mdp)
+
+                st.code(mdp)
+                st.write(f"📏 Longueur : **{len(mdp)}** | 🧠 Score : **{sc}**")
+
                 st.session_state.historique.insert(0, {
-                    'mot_de_passe': mdp,
-                    'longueur': len(mdp),
-                    'niveau': niveau,
-                    'score': score,
-                    'couleur': couleur,
-                    'date': datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+                    "mot": mdp,
+                    "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                    "longueur": len(mdp),
+                    "score": sc
                 })
-                
-                col1, col2 = st.columns([3, 1])
-                
-                with col1:
-                    st.code(mdp, language=None)
-                
-                with col2:
-                    if couleur == "green":
-                        st.success(niveau)
-                    elif couleur == "yellow":
-                        st.warning(niveau)
-                    elif couleur == "orange":
-                        st.info(niveau)
-                    else:
-                        st.error(niveau)
-                
-                st.caption(f"Longueur: {len(mdp)} caracteres | Score: {score}/8")
-                
-                if i < nombre_mdp - 1:
-                    st.markdown("---")
-            
-            # Sauvegarder l'historique après génération
+
             sauvegarder_historique(st.session_state.historique)
 
-    st.markdown("---")
-    st.info("💡 Conseil: Utilisez des mots de passe longs avec differents types de caracteres pour plus de securite!")
+# ================= TAB 2 =================
+with tab2:
+    st.subheader("🔐 Accès à l’historique")
 
-# Colonne historique
-with col_historique:
-    st.header("📜 Historique")
-    
-    if len(st.session_state.historique) > 0:
-        # Boutons d'action
-        col_btn1, col_btn2 = st.columns(2)
-        
-        with col_btn1:
-            if st.button("🗑️ Effacer tout", use_container_width=True):
-                st.session_state.historique = []
-                sauvegarder_historique([])
+    with st.expander("🔁 Changer le mot de passe de l’historique"):
+        ancien = st.text_input("Ancien mot de passe", type="password")
+        nouveau = st.text_input("Nouveau mot de passe", type="password")
+        confirmation = st.text_input("Confirmer le nouveau mot de passe", type="password")
+
+        if st.button("Mettre à jour"):
+            if not ancien or not nouveau or not confirmation:
+                st.error("Tous les champs sont obligatoires")
+            elif not verifier_pwd(ancien):
+                st.error("Ancien mot de passe incorrect")
+            elif nouveau != confirmation:
+                st.error("Les mots de passe ne correspondent pas")
+            elif len(nouveau) < 8:
+                st.error("Mot de passe trop court (min 8)")
+            else:
+                sauvegarder_hash(hash_pwd(nouveau))
+                st.session_state.unlock = False
+                st.success("Mot de passe modifié. Reconnectez-vous.")
+
+    st.markdown("---")
+
+    if not st.session_state.unlock:
+        pwd = st.text_input("Mot de passe de l’historique", type="password")
+        if st.button("🔓 Déverrouiller"):
+            if verifier_pwd(pwd):
+                st.session_state.unlock = True
                 st.rerun()
-        
-        with col_btn2:
-            if st.button("💾 Exporter", use_container_width=True):
-                # Créer un fichier texte avec tous les mots de passe
-                contenu = "HISTORIQUE DES MOTS DE PASSE\n"
-                contenu += "="*50 + "\n\n"
-                for idx, entry in enumerate(st.session_state.historique):
-                    contenu += f"#{idx + 1} - {entry['date']}\n"
-                    contenu += f"Mot de passe: {entry['mot_de_passe']}\n"
-                    contenu += f"Longueur: {entry['longueur']} | Force: {entry['niveau']} | Score: {entry['score']}/8\n"
-                    contenu += "-"*50 + "\n\n"
-                
-                st.download_button(
-                    label="📥 Telecharger",
-                    data=contenu,
-                    file_name=f"mots_de_passe_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-                    mime="text/plain",
-                    use_container_width=True
-                )
-        
+            else:
+                st.error("Mot de passe incorrect")
+    else:
+        if st.button("📄 Exporter l’historique en PDF"):
+            path = exporter_pdf(st.session_state.historique)
+            with open(path, "rb") as f:
+                st.download_button("⬇ Télécharger le PDF", f, "historique_mots_de_passe.pdf")
+
         st.markdown("---")
-        
-        # Filtre pour limiter l'affichage
-        nb_afficher = st.selectbox(
-            "Nombre a afficher",
-            [10, 25, 50, 100, "Tout"],
-            index=0
-        )
-        
-        historique_affiche = st.session_state.historique
-        if nb_afficher != "Tout":
-            historique_affiche = st.session_state.historique[:nb_afficher]
-        
-        # Afficher l'historique
-        for idx, entry in enumerate(historique_affiche):
-            with st.expander(f"#{idx + 1} - {entry['date']}", expanded=(idx == 0)):
-                st.code(entry['mot_de_passe'], language=None)
-                
-                col_a, col_b = st.columns(2)
-                with col_a:
-                    st.metric("Longueur", f"{entry['longueur']}")
-                with col_b:
-                    st.metric("Score", f"{entry['score']}/8")
-                
-                if entry['couleur'] == "green":
-                    st.success(f"Force: {entry['niveau']}")
-                elif entry['couleur'] == "yellow":
-                    st.warning(f"Force: {entry['niveau']}")
-                elif entry['couleur'] == "orange":
-                    st.info(f"Force: {entry['niveau']}")
-                else:
-                    st.error(f"Force: {entry['niveau']}")
-                
-                # Bouton pour supprimer individuellement
-                if st.button(f"🗑️ Supprimer", key=f"delete_{idx}"):
-                    st.session_state.historique.pop(idx)
+
+        for i, h in enumerate(st.session_state.historique):
+            col1, col2 = st.columns([4, 1])
+            with col1:
+                st.code(h["mot"])
+                st.write(
+                    f"📏 {h['longueur']} | 🧠 {h['score']} | 🕒 {h['date']}"
+                )
+            with col2:
+                if st.button("🗑️", key=f"del_{i}"):
+                    st.session_state.historique.pop(i)
                     sauvegarder_historique(st.session_state.historique)
                     st.rerun()
-        
-        st.markdown("---")
-        st.caption(f"Total: {len(st.session_state.historique)} mot(s) de passe genere(s)")
-    else:
-        st.info("Aucun mot de passe genere pour le moment. Commencez par generer un mot de passe!")
